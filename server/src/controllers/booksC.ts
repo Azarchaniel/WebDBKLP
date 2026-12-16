@@ -162,7 +162,7 @@ const getBooksByIds = async (req: Request, res: Response): Promise<void> => {
         const validPageSize = !isNaN(parsedPageSize) && parsedPageSize > 0 ? parsedPageSize : 10;
 
         // Build the query
-        const query: mongoose.FilterQuery<IBook> = {
+        const query: mongoose.QueryFilter<IBook> = {
             _id: { $in: parsedIds.map((id) => new Types.ObjectId(id as string)) }
         };
 
@@ -1060,13 +1060,13 @@ const dashboard = {
                     tempRes.push(
                         {
                             owner: { id: user._id, firstName: user?.firstName ?? "", lastName: user?.lastName },
-                            count: await Book.countDocuments({ owner: user._id, deletedAt: undefined })
+                            count: await Book.countDocuments({ owner: String(user._id), deletedAt: undefined })
                         }
                     )
                 }
 
                 // get stats for books without owner
-                const query: mongoose.FilterQuery<IBook> = {
+                const query: mongoose.QueryFilter<IBook> = {
                     $or: [
                         { owner: { $exists: false } },
                         { owner: { $size: 0 } as any }

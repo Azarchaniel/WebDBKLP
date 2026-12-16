@@ -71,7 +71,8 @@ const getAllAutorsBooks = async (req: Request, res: Response): Promise<void> => 
             return;
         }
 
-        const searchId = new Types.ObjectId(id);
+        // Validate the id; query with the hex string so it matches the string[] typing (mongoose casts to ObjectId)
+        const searchId = new Types.ObjectId(id).toHexString();
 
         const booksPromises: Promise<any>[] = [];
         const lpsPromises: Promise<any>[] = [];
@@ -114,7 +115,7 @@ const getMultipleAutorsInfo = async (req: Request, res: Response): Promise<void>
 
         const results: { id: string, books: any[], lps: any[] }[] = await Promise.all(
             ids.map(async (id: string) => {
-                const searchId = new Types.ObjectId(id);
+                const searchId = new Types.ObjectId(id).toHexString();
 
                 const books = await Book.find({
                     $or: [
