@@ -22,7 +22,7 @@ export const baseSchema = new Schema<IBase>({
  * @returns {Function} - The middleware function.
  */
 export const normalizeSearchMiddleware = (modelName: string) => {
-    return async function (this: Document | Query<any, any>, next: any) {
+    return async function (this: Document | Query<any, any>) {
         try {
             let docInstance = this;
 
@@ -56,10 +56,7 @@ export const normalizeSearchMiddleware = (modelName: string) => {
             }
         } catch (error) {
             console.error(`Error in middleware when normalizing ${modelName}`, error);
-            next();
         }
-
-        next();
     };
 };
 
@@ -69,9 +66,8 @@ export const normalizeSearchMiddleware = (modelName: string) => {
  * @returns {Function} - The middleware function.
  */
 export const updateAtMiddleware = () => {
-    return function (this: Query<any, any>, next: any) {
+    return function (this: Query<any, any>) {
         this.set({ updatedAt: new Date() });
-        next();
     };
 };
 
@@ -81,7 +77,7 @@ export const updateAtMiddleware = () => {
  * @returns {Function} - The middleware function.
  */
 export const fullNameMiddleware = () => {
-    return async function (this: Document | Query<any, any>, next: any) {
+    return async function (this: Document | Query<any, any>) {
         try {
             const docInstance = this;
 
@@ -105,10 +101,7 @@ export const fullNameMiddleware = () => {
             }
         } catch (error) {
             console.error(`Error in middleware when creating fullName`, error);
-            next();
         }
-
-        next();
     };
 };
 
