@@ -9,6 +9,8 @@ import { loginGuest, refreshToken } from "../controllers/usersC";
 import { normalizeBook } from "../controllers/booksC";
 import { blockGuest, userVerification } from "../middleware";
 import { buildFilterQuery, buildPaginationPipeline, buildSearchQuery, fetchDataWithPagination, parseSorting } from "../utils/queryUtils";
+import Book from "../models/book";
+import Autor from "../models/autor";
 
 type MockResponse = Response & {
     statusCodeValue?: number;
@@ -42,6 +44,65 @@ const createResponse = (): MockResponse => {
 
     return res as MockResponse;
 };
+
+test("book save and update execute shared Mongoose middleware", async (t) => {
+    const id = new Types.ObjectId();
+    const insert = t.mock.method(Book.collection, "insertOne", async () => ({
+        acknowledged: true,
+        insertedId: id
+    }));
+    t.mock.method(Book.collection, "findOne", async () => ({ _id: id, title: "Original" }));
+    const update = t.mock.method(Book.collection, "findOneAndUpdate", async () => ({
+        _id: id,
+        title: "Updated"
+    }));
+
+    const book = new Book({ _id: id, title: "Žltý" });
+    await book.save();
+    assert.equal(insert.mock.callCount(), 1);
+    assert.equal(book.normalizedSearchField?.title, "Zlty");
+    assert.ok(book.updatedAt instanceof Date);
+
+    const result = await Book.findOneAndUpdate({ _id: id }, { title: "Updated" });
+    assert.equal(result?.title, "Updated");
+    assert.equal(update.mock.callCount(), 1);
+    const updateDocument = update.mock.calls[0].arguments[1];
+    assert.ok(updateDocument);
+    assert.ok("$set" in updateDocument);
+    assert.ok(updateDocument.$set?.updatedAt instanceof Date);
+    assert.equal(updateDocument.$set?.normalizedSearchField.title, "Updated");
+});
+
+test("author save and update execute full-name and normalization middleware", async (t) => {
+    const id = new Types.ObjectId();
+    t.mock.method(Autor.collection, "insertOne", async () => ({
+        acknowledged: true,
+        insertedId: id
+    }));
+    t.mock.method(Autor.collection, "findOne", async () => ({
+        _id: id,
+        firstName: "Ján",
+        lastName: "Novák"
+    }));
+    const update = t.mock.method(Autor.collection, "findOneAndUpdate", async () => ({
+        _id: id,
+        firstName: "Ján",
+        lastName: "Novák"
+    }));
+
+    const autor = new Autor({ _id: id, firstName: "Ján", lastName: "Novák" });
+    await autor.save();
+    assert.equal(autor.fullName, "Novák, Ján");
+    assert.equal(autor.normalizedSearchField?.firstName, "Jan");
+
+    await Autor.findOneAndUpdate({ _id: id }, { note: "updated" });
+    assert.equal(update.mock.callCount(), 1);
+    const updateDocument = update.mock.calls[0].arguments[1];
+    assert.ok(updateDocument);
+    assert.ok("$set" in updateDocument);
+    assert.equal(updateDocument.$set?.fullName, "Novák, Ján");
+    assert.equal(updateDocument.$set?.normalizedSearchField.firstName, "Jan");
+});
 
 test("auth refresh issues a short-lived access token cookie", async (t) => {
     process.env.SECRET_KEY = "test-access-secret";
