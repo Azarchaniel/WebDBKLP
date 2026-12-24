@@ -4,6 +4,11 @@ A personal collection management system for cataloging books, vinyl LPs, board g
 
 Built with the **MERN stack** (MongoDB · Express · React · Node.js) and **TypeScript** on both frontend and backend.
 
+## Continuous integration
+
+GitHub Actions runs the frontend, type-contract, and server tests and builds both
+applications on every pull request and push to `main`, using Node.js 24.
+
 ## Features
 
 ### Collections
