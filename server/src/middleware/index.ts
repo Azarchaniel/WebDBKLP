@@ -14,7 +14,9 @@ const userVerification = (req: Request, res: Response, next: NextFunction) => {
 
     if (!token) return res.status(401).send("Unauthorized");
 
-    if (!`${process.env.SECRET_KEY}`) throw "Secret key not found";
+    if (!process.env.SECRET_KEY) {
+        return res.status(500).json({ message: 'An internal server issue occurred, try again later' });
+    }
     const decodedToken: JwtPayload = jwt.verify(token!, `${process.env.SECRET_KEY}`) as JwtPayload;
 
     (res as CustomVerificationResponse).userData = { userId: decodedToken.userId, role: decodedToken.role };

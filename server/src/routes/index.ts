@@ -59,7 +59,8 @@ router.use((req: Request, res: Response, next: NextFunction) => {
     }
 
     userVerification(req, res, () => {
-        if (req.method !== 'GET') {
+        const isUserDirectoryRoute = req.path === '/users' || req.path.startsWith('/user/');
+        if (req.method !== 'GET' || isUserDirectoryRoute) {
             return blockGuest(req, res, next);
         }
         next();

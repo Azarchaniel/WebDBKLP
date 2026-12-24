@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 import jwt from "jsonwebtoken";
 import { Types } from "mongoose";
 import type { Request, Response, NextFunction } from "express";
+import bcrypt from "bcrypt";
 
 import User from "../models/user";
-import { loginGuest, refreshToken } from "../controllers/usersC";
+import { getAllUsers, getUser, loginGuest, loginUser, logoutUser, refreshToken } from "../controllers/usersC";
 import { normalizeBook } from "../controllers/booksC";
 import { blockGuest, userVerification } from "../middleware";
 import { buildFilterQuery, buildPaginationPipeline, buildSearchQuery, fetchDataWithPagination, parseSorting } from "../utils/queryUtils";
+import { sanitizeQuoteHtml } from "../utils/html";
+import { rejectCrossSiteMutations } from "../middleware/csrf";
 import Book from "../models/book";
 import Autor from "../models/autor";
 
@@ -16,11 +19,13 @@ type MockResponse = Response & {
     statusCodeValue?: number;
     body?: unknown;
     cookiesSet: { name: string; value: string; options: Record<string, unknown> }[];
+    cookiesCleared: { name: string; options: Record<string, unknown> }[];
 };
 
 const createResponse = (): MockResponse => {
     const res: any = {
         cookiesSet: [],
+        cookiesCleared: [],
         status(code: number) {
             this.statusCodeValue = code;
             return this as MockResponse;
@@ -33,7 +38,8 @@ const createResponse = (): MockResponse => {
             this.cookiesSet?.push({ name, value, options });
             return this as MockResponse;
         },
-        clearCookie() {
+        clearCookie(name: string, options: Record<string, unknown> = {}) {
+            this.cookiesCleared?.push({ name, options });
             return this as MockResponse;
         },
         send(body: unknown) {
@@ -358,4 +364,309 @@ test("fetchDataWithPagination builds one faceted aggregation for rows and count"
         }
     });
     assert.deepEqual(collationOptions, { locale: "cs", strength: 2, numericOrdering: true });
+});
+
+test("login rejects missing credentials", async () => {
+    const res = createResponse();
+
+    await loginUser({ body: { params: { email: "", password: "" } } } as unknown as Request, res);
+
+    assert.equal(res.statusCodeValue, 403);
+    assert.deepEqual(res.body, { message: "All fields are required" });
+});
+
+test("login rejects unknown users", async (t) => {
+    const originalFindOne = (User as any).findOne;
+    t.after(() => {
+        (User as any).findOne = originalFindOne;
+    });
+    (User as any).findOne = async () => null;
+    const res = createResponse();
+
+    await loginUser({
+        body: { params: { email: "missing@example.test", password: "password" } }
+    } as unknown as Request, res);
+
+    assert.equal(res.statusCodeValue, 403);
+    assert.deepEqual(res.body, { message: "Auth has failed" });
+});
+
+test("login rejects incorrect passwords", async (t) => {
+    const originalFindOne = (User as any).findOne;
+    t.after(() => {
+        (User as any).findOne = originalFindOne;
+    });
+    (User as any).findOne = async () => ({
+        _id: new Types.ObjectId(),
+        email: "user@example.test",
+        hashedPassword: "stored-hash",
+        role: "user"
+    });
+    t.mock.method(bcrypt, "compare", async () => false);
+    const res = createResponse();
+
+    await loginUser({
+        body: { params: { email: "user@example.test", password: "wrong-password" } }
+    } as unknown as Request, res);
+
+    assert.equal(res.statusCodeValue, 403);
+    assert.deepEqual(res.body, { error: "Authentication failed" });
+});
+
+test("login persists refresh token and issues access and refresh cookies", async (t) => {
+    process.env.SECRET_KEY = "test-access-secret";
+    process.env.REFRESH_TOKEN_SECRET = "test-refresh-secret";
+    const userId = new Types.ObjectId();
+    const originalFindOne = (User as any).findOne;
+    const originalUpdateOne = (User as any).updateOne;
+    t.after(() => {
+        (User as any).findOne = originalFindOne;
+        (User as any).updateOne = originalUpdateOne;
+    });
+    (User as any).findOne = async (query: Record<string, unknown>) => {
+        assert.equal(query.email, "user@example.test");
+        return {
+            _id: userId,
+            email: "user@example.test",
+            hashedPassword: "stored-hash",
+            role: "user"
+        };
+    };
+    let updateArguments: any[] = [];
+    (User as any).updateOne = async (...args: any[]) => {
+        updateArguments = args;
+    };
+    t.mock.method(bcrypt, "compare", async (password: string, hash: string) => {
+        assert.equal(password, "correct-password");
+        assert.equal(hash, "stored-hash");
+        return true;
+    });
+    const res = createResponse();
+
+    await loginUser({
+        body: { params: { email: "user@example.test", password: "correct-password" } }
+    } as unknown as Request, res);
+
+    assert.equal(res.statusCodeValue, 200);
+    assert.equal(typeof (res.body as { tokenExpiresAt: number }).tokenExpiresAt, "number");
+    assert.equal(updateArguments[0]._id.toString(), userId.toString());
+    assert.equal(typeof updateArguments[1].$push.refreshTokens, "string");
+
+    const accessCookie = res.cookiesSet.find(cookie => cookie.name === "token");
+    const refreshCookie = res.cookiesSet.find(cookie => cookie.name === "refreshToken");
+    assert.ok(accessCookie);
+    assert.ok(refreshCookie);
+    assert.equal(accessCookie.options.maxAge, 3 * 60 * 60 * 1000);
+    assert.equal(refreshCookie.options.maxAge, 7 * 24 * 60 * 60 * 1000);
+    assert.equal(accessCookie.options.httpOnly, true);
+    assert.equal(refreshCookie.options.httpOnly, true);
+
+    const accessPayload = jwt.verify(accessCookie.value, process.env.SECRET_KEY) as jwt.JwtPayload;
+    const refreshPayload = jwt.verify(refreshCookie.value, process.env.REFRESH_TOKEN_SECRET) as jwt.JwtPayload;
+    assert.equal(accessPayload.userId, userId.toString());
+    assert.equal(accessPayload.email, "user@example.test");
+    assert.equal(accessPayload.role, "user");
+    assert.equal(refreshPayload.userId, userId.toString());
+});
+
+test("login rejects missing server auth secrets", async () => {
+    delete process.env.SECRET_KEY;
+    delete process.env.REFRESH_TOKEN_SECRET;
+    const res = createResponse();
+
+    await loginUser({
+        body: { params: { email: "user@example.test", password: "password" } }
+    } as unknown as Request, res);
+
+    assert.equal(res.statusCodeValue, 500);
+});
+
+test("refresh rejects missing refresh cookie", async () => {
+    const res = createResponse();
+
+    await refreshToken({ cookies: {} } as unknown as Request, res);
+
+    assert.equal(res.statusCodeValue, 400);
+    assert.deepEqual(res.body, { message: "Refresh token is required" });
+});
+
+test("refresh revokes invalid signed refresh tokens", async (t) => {
+    process.env.SECRET_KEY = "test-access-secret";
+    process.env.REFRESH_TOKEN_SECRET = "test-refresh-secret";
+    const originalUpdateOne = (User as any).updateOne;
+    t.after(() => {
+        (User as any).updateOne = originalUpdateOne;
+    });
+    let updateArguments: any[] = [];
+    (User as any).updateOne = async (...args: any[]) => {
+        updateArguments = args;
+    };
+    const res = createResponse();
+
+    await refreshToken({
+        cookies: { refreshToken: "invalid.refresh.token" }
+    } as unknown as Request, res);
+
+    assert.equal(res.statusCodeValue, 401);
+    assert.deepEqual(res.body, { message: "Invalid refresh token" });
+    assert.deepEqual(updateArguments[0], { refreshTokens: "invalid.refresh.token" });
+    assert.deepEqual(updateArguments[1], { $pull: { refreshTokens: "invalid.refresh.token" } });
+    assert.deepEqual(res.cookiesCleared.map(cookie => cookie.name), ["token", "refreshToken"]);
+});
+
+test("refresh revokes refresh tokens not stored for a user", async (t) => {
+    process.env.SECRET_KEY = "test-access-secret";
+    process.env.REFRESH_TOKEN_SECRET = "test-refresh-secret";
+    const originalFindOne = (User as any).findOne;
+    const originalUpdateOne = (User as any).updateOne;
+    t.after(() => {
+        (User as any).findOne = originalFindOne;
+        (User as any).updateOne = originalUpdateOne;
+    });
+    const userId = new Types.ObjectId().toString();
+    const storedRefreshToken = jwt.sign({ userId }, process.env.REFRESH_TOKEN_SECRET, { expiresIn: "7d" });
+    (User as any).findOne = async () => null;
+    let updateArguments: any[] = [];
+    (User as any).updateOne = async (...args: any[]) => {
+        updateArguments = args;
+    };
+    const res = createResponse();
+
+    await refreshToken({
+        cookies: { refreshToken: storedRefreshToken }
+    } as unknown as Request, res);
+
+    assert.equal(res.statusCodeValue, 401);
+    assert.deepEqual(res.body, { message: "Invalid refresh token" });
+    assert.deepEqual(updateArguments[1], { $pull: { refreshTokens: storedRefreshToken } });
+    assert.deepEqual(res.cookiesCleared.map(cookie => cookie.name), ["token", "refreshToken"]);
+});
+
+test("logout removes a refresh token and clears auth cookies", async (t) => {
+    const originalUpdateOne = (User as any).updateOne;
+    t.after(() => {
+        (User as any).updateOne = originalUpdateOne;
+    });
+    let updateArguments: any[] = [];
+    (User as any).updateOne = async (...args: any[]) => {
+        updateArguments = args;
+    };
+    const res = createResponse();
+
+    await logoutUser({
+        cookies: { refreshToken: "refresh-token-to-remove" }
+    } as unknown as Request, res);
+
+    assert.equal(res.statusCodeValue, 200);
+    assert.deepEqual(res.body, { message: "Logged out" });
+    assert.deepEqual(updateArguments[0], { refreshTokens: "refresh-token-to-remove" });
+    assert.deepEqual(updateArguments[1], { $pull: { refreshTokens: "refresh-token-to-remove" } });
+    assert.deepEqual(res.cookiesCleared.map(cookie => cookie.name), ["token", "refreshToken"]);
+});
+
+test("user verification rejects missing and invalid tokens", () => {
+    process.env.SECRET_KEY = "test-access-secret";
+    const missingRes = createResponse();
+    let nextCalled = false;
+
+    userVerification({ cookies: {}, headers: {} } as unknown as Request, missingRes, () => {
+        nextCalled = true;
+    });
+    assert.equal(nextCalled, false);
+    assert.equal(missingRes.statusCodeValue, 401);
+    assert.equal(missingRes.body, "Unauthorized");
+
+    const invalidRes = createResponse();
+    assert.throws(() => {
+        userVerification({
+            cookies: { token: "invalid.token" },
+            headers: {}
+        } as unknown as Request, invalidRes, () => undefined);
+    });
+});
+
+test("quote HTML sanitizer removes executable markup and unsafe protocols", () => {
+    const sanitized = sanitizeQuoteHtml(
+        '<p onclick="alert(1)">Safe <strong>quote</strong></p>' +
+        '<script>alert(1)</script><img src=x onerror="alert(1)">' +
+        '<a href="javascript:alert(1)">bad link</a>' +
+        '<a href="https://example.test" target="_blank">good link</a>'
+    );
+
+    assert.doesNotMatch(sanitized, /<script|onclick|onerror|javascript:/i);
+    assert.match(sanitized, /<strong>quote<\/strong>/);
+    assert.match(sanitized, /<a[^>]*href="https:\/\/example\.test"/);
+    assert.match(sanitized, /rel="noopener noreferrer"/);
+});
+
+test("cross-site mutation middleware rejects untrusted origins and allows approved origins", () => {
+    process.env.NODE_ENV = "production";
+    const middleware = rejectCrossSiteMutations(["https://allowed.example"]);
+
+    const rejectedRes = createResponse();
+    let rejectedNext = false;
+    middleware({
+        method: "POST",
+        get: (name: string) => name.toLowerCase() === "origin" ? "https://attacker.example" : undefined
+    } as unknown as Request, rejectedRes, () => {
+        rejectedNext = true;
+    });
+    assert.equal(rejectedNext, false);
+    assert.equal(rejectedRes.statusCodeValue, 403);
+
+    const allowedRes = createResponse();
+    let allowedNext = false;
+    middleware({
+        method: "DELETE",
+        get: (name: string) => name.toLowerCase() === "origin" ? "https://allowed.example" : undefined
+    } as unknown as Request, allowedRes, () => {
+        allowedNext = true;
+    });
+    assert.equal(allowedNext, true);
+    assert.equal(allowedRes.statusCodeValue, undefined);
+
+    delete process.env.NODE_ENV;
+});
+
+test("user directory responses exclude hashed passwords and refresh tokens", async (t) => {
+    const originalFind = (User as any).find;
+    const originalFindById = (User as any).findById;
+    t.after(() => {
+        (User as any).find = originalFind;
+        (User as any).findById = originalFindById;
+    });
+
+    let allUserProjection = "";
+    (User as any).find = () => ({
+        select: async (projection: string) => {
+            allUserProjection = projection;
+            return [{ _id: "1", firstName: "Ada", lastName: "Lovelace", role: "user" }];
+        }
+    });
+    const allRes = createResponse();
+    await getAllUsers({} as Request, allRes);
+    assert.equal(allUserProjection, "firstName lastName email role deletedAt");
+    assert.deepEqual((allRes.body as { users: unknown[] }).users[0], {
+        _id: "1",
+        firstName: "Ada",
+        lastName: "Lovelace",
+        role: "user"
+    });
+
+    let userProjection = "";
+    (User as any).findById = () => ({
+        select: async (projection: string) => {
+            userProjection = projection;
+            return { _id: "1", firstName: "Ada", lastName: "Lovelace", role: "user" };
+        }
+    });
+    const userRes = createResponse();
+    await getUser({ params: { id: "1" } } as unknown as Request, userRes);
+    assert.equal(userProjection, "firstName lastName email role deletedAt");
+    assert.deepEqual((userRes.body as { user: unknown }).user, {
+        _id: "1",
+        firstName: "Ada",
+        lastName: "Lovelace",
+        role: "user"
+    });
 });
