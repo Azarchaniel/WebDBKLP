@@ -29,4 +29,7 @@ server/vendor/obscura/
 server/nodemon.json
 .idea/
 .vscode/
-.github/
+.github/*
+!.github/workflows/
+.github/workflows/*
+!.github/workflows/ci.yml
