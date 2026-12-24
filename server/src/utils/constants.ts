@@ -16,6 +16,6 @@ export const populateOptionsBook: IPopulateOptions[] = [
     {path: 'editor', model: 'Autor'},
     {path: 'ilustrator', model: 'Autor'},
     {path: 'translator', model: 'Autor'},
-    {path: 'owner', model: 'User'},
-    {path: 'readBy', model: 'User'}
+    {path: 'owner', model: 'User', select: 'firstName lastName email role'},
+    {path: 'readBy', model: 'User', select: 'firstName lastName email role'}
 ];

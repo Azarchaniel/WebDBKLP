@@ -9,6 +9,7 @@ import jwt from 'jsonwebtoken';
 const getAllUsers = async (_: Request, res: Response): Promise<void> => {
     try {
         const users: IUser[] = await User.find(optionFetchAllExceptDeleted)
+            .select("firstName lastName email role deletedAt")
 
         res.status(200).json({ users: sortByParam(users, "firstName") })
     } catch (error) {
@@ -19,7 +20,8 @@ const getAllUsers = async (_: Request, res: Response): Promise<void> => {
 
 const getUser = async (req: Request, res: Response): Promise<void> => {
     try {
-        const user: IUser | null = await User.findById(req.params.id);
+        const user: IUser | null = await User.findById(req.params.id)
+            .select("firstName lastName email role deletedAt");
         res.status(200).json({ user: user })
     } catch (err) {
         throw err;
@@ -35,6 +37,11 @@ const loginUser = async (req: Request, res: Response): Promise<Response> => {
         return res.status(403).json({ message: 'All fields are required' })
     }
 
+    if (!process.env.SECRET_KEY || !process.env.REFRESH_TOKEN_SECRET) {
+        console.error("Secret key not found");
+        return res.status(500).json({ message: 'An internal server issue occurred, try again later' });
+    }
+
     const user = await User.findOne({ email });
 
     if (!user) {
@@ -47,15 +54,6 @@ const loginUser = async (req: Request, res: Response): Promise<Response> => {
     if (!passwordMatch) {
         console.error("Passwords do not match");
         return res.status(403).json({ error: 'Authentication failed' });
-    }
-
-    if (!`${process.env.SECRET_KEY}`) {
-        console.error("Secret key not found");
-        return res.status(500).json({ message: 'An internal server issue occurred, try again later' });
-    }
-
-    if (!`${process.env.REFRESH_TOKEN_SECRET}`) {
-        console.error("Refresh key not found");
     }
 
     const token = jwt.sign({ userId: user._id, email: user.email, role: user.role ?? 'user' }, `${process.env.SECRET_KEY}`, {
@@ -97,6 +95,11 @@ const handleRefreshToken = async (req: Request, res: Response): Promise<Response
         return res.status(400).json({ message: 'Refresh token is required' });
     }
 
+    if (!process.env.SECRET_KEY || !process.env.REFRESH_TOKEN_SECRET) {
+        console.error("Refresh or secret key not found");
+        return res.status(500).json({ message: 'An internal server issue occurred, try again later' });
+    }
+
     try {
         // Verify the refresh token signature and expiry
         const decoded = jwt.verify(refreshTokenValue, `${process.env.REFRESH_TOKEN_SECRET}`) as CustomJwtPayload;
@@ -104,6 +107,9 @@ const handleRefreshToken = async (req: Request, res: Response): Promise<Response
         // Check token is still stored (not revoked/logged out)
         const user = await User.findOne({ _id: decoded.userId, refreshTokens: refreshTokenValue });
         if (!user) {
+            await User.updateOne({ refreshTokens: refreshTokenValue }, { $pull: { refreshTokens: refreshTokenValue } });
+            res.clearCookie("token", { httpOnly: true, secure: true, sameSite: "none" });
+            res.clearCookie("refreshToken", { httpOnly: true, secure: true, sameSite: "none" });
             return res.status(401).json({ message: 'Invalid refresh token' });
         }
 
@@ -145,7 +151,7 @@ const logoutUser = async (req: Request, res: Response): Promise<Response> => {
 }
 
 const loginGuest = (_: Request, res: Response): Response => {
-    if (!`${process.env.SECRET_KEY}`) {
+    if (!process.env.SECRET_KEY) {
         console.error("Secret key not found");
         return res.status(500).json({ message: 'An internal server issue occurred, try again later' });
     }

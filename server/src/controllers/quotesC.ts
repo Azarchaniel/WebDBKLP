@@ -3,6 +3,7 @@ import { IPopulateOptions, IQuote, IBook } from "../types";
 import Quote from "../models/quote"
 import { optionFetchAllExceptDeleted } from "../utils/constants";
 import { buildSearchQuery } from "../utils/queryUtils";
+import { sanitizeQuoteHtml } from "../utils/html";
 
 const populateOptions: IPopulateOptions[] = [
     {
@@ -11,7 +12,7 @@ const populateOptions: IPopulateOptions[] = [
         select: 'title autor published',
         populate: { path: 'autor', model: 'Autor' }
     },
-    { path: 'owner', model: 'User' }
+    { path: 'owner', model: 'User', select: 'firstName lastName email role' }
 ];
 
 const getAllQuotes = async (req: Request, res: Response): Promise<void> => {
@@ -129,11 +130,12 @@ const getQuote = async (req: Request, res: Response): Promise<void> => {
 
 const addQuote = async (req: Request, res: Response): Promise<void> => {
     const { id, text, fromBook, note, owner, pageNo } = req.body;
+    const sanitizedText = sanitizeQuoteHtml(typeof text === "string" ? text : "");
 
     try {
         if (!id) {
             const quote: IQuote = new Quote({
-                text: text,
+                text: sanitizedText,
                 note: note,
                 fromBook: fromBook[0]?._id,
                 owner: owner,
@@ -151,6 +153,7 @@ const addQuote = async (req: Request, res: Response): Promise<void> => {
                 { _id: id },
                 {
                     ...req.body,
+                    text: sanitizedText,
                     fromBook: req.body.fromBook[0]
                 }
             )

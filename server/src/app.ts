@@ -4,6 +4,7 @@ import cors from "cors"
 import cookieParser from "cookie-parser"
 import routes from "./routes"
 import path from "path";
+import { rejectCrossSiteMutations } from "./middleware/csrf";
 
 const app: Express = express()
 
@@ -33,6 +34,8 @@ app.use(
         credentials: true, // Allow cookies and credentials
     })
 );
+
+app.use(rejectCrossSiteMutations(allowedOrigins));
 
 
 app.use(cookieParser());
