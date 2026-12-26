@@ -34,7 +34,7 @@ export type CollectionStoreName = 'lps' | 'autors' | 'boardGames' | 'quotes' | '
 
 // Database name and version
 const DB_NAME = 'books-cache';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const CACHE_EXPIRY = 60 * 60 * 1000; // 1 hour in milliseconds
 
 let dbPromise: Promise<IDBPDatabase<BookDB>> | null = null;
@@ -45,7 +45,13 @@ let dbPromise: Promise<IDBPDatabase<BookDB>> | null = null;
 export const getDB = async (): Promise<IDBPDatabase<BookDB>> => {
     if (!dbPromise) {
         dbPromise = openDB<BookDB>(DB_NAME, DB_VERSION, {
-            upgrade(db) {
+            upgrade(db, oldVersion, _newVersion, transaction) {
+                // Older cached records may include private owner and reader fields.
+                if (oldVersion > 0 && oldVersion < 3) {
+                    for (const store of ['books', 'quotes', 'metadata'] as const) {
+                        if (db.objectStoreNames.contains(store)) void transaction.objectStore(store).clear();
+                    }
+                }
                 // Create stores if they don't exist
                 if (!db.objectStoreNames.contains('books')) {
                     db.createObjectStore('books', { keyPath: '_id' });

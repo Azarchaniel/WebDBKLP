@@ -18,7 +18,9 @@ export const getUser = async (userId: string): Promise<ApiResponse<IUser>> => {
     }
 };
 
-export const login = async ({ email, password }: LoginRequest): Promise<ApiResponse<ApiUserDataType>> => {
+type LoginResponse = { user: IUser; tokenExpiresAt: number };
+
+export const login = async ({ email, password }: LoginRequest): Promise<ApiResponse<LoginResponse>> => {
     try {
         return await axiosInstance.post(`${baseUrl}/login`, {
             params: {
@@ -35,6 +37,6 @@ export const logout = async (): Promise<ApiResponse> => {
     return axiosInstance.post(baseUrl + "/logout");
 };
 
-export const loginGuest = async (): Promise<ApiResponse<ApiUserDataType>> => {
+export const loginGuest = async (): Promise<ApiResponse<LoginResponse>> => {
     return axiosInstance.post(`${baseUrl}/login-guest`);
 };

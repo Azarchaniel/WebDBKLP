@@ -1,4 +1,5 @@
 import { createContext, useState, useContext, ReactNode, useEffect, useCallback, useMemo } from 'react';
+import { saveSessionProfile } from "../sessionProfile";
 import { IUser } from '../../type';
 import { tryRefreshToken } from '../../API';
 
@@ -48,11 +49,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // Effect to load user from localStorage on initial mount and verify token
     useEffect(() => {
         try {
-            if (checkTokenValidity()) {
-                const storedUser = localStorage.getItem('user');
-                if (storedUser) {
-                    setCurrentUser(JSON.parse(storedUser));
-                }
+            const storedUser = localStorage.getItem('user');
+            if (checkTokenValidity() && storedUser) {
+                setCurrentUser(saveSessionProfile(JSON.parse(storedUser)));
+            } else {
+                localStorage.removeItem('user');
             }
         } catch (error) {
             console.error("Failed to parse user from localStorage", error);
@@ -84,8 +85,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // Login function updates state and localStorage
     const login = useCallback((userData: IUser) => {
         try {
-            localStorage.setItem('user', JSON.stringify(userData));
-            setCurrentUser(userData);
+            setCurrentUser(saveSessionProfile(userData));
         } catch (error) {
             console.error("Failed to save user to localStorage", error);
         }

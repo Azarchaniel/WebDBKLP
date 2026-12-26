@@ -11,7 +11,7 @@ import {
     webScrapper
 } from "../utils/utils";
 import mongoose, { PipelineStage, Types } from 'mongoose';
-import { optionFetchAllExceptDeleted, populateOptionsBook } from "../utils/constants";
+import { optionFetchAllExceptDeleted, populateOptionsBook, publicUserLookup } from "../utils/constants";
 import { buildPaginationPipeline, buildSearchQuery, fetchDataWithPagination } from "../utils/queryUtils";
 import Autor from "../models/autor";
 import Lp from "../models/lp";
@@ -81,8 +81,8 @@ const getAllBooks = async (req: Request, res: Response): Promise<void> => {
             createLookupStage("autors", "editor", "editor"),
             createLookupStage("autors", "ilustrator", "ilustrator"),
             createLookupStage("autors", "translator", "translator"),
-            createLookupStage("users", "owner", "owner"),
-            createLookupStage("users", "readBy", "readBy")
+            publicUserLookup("owner"),
+            publicUserLookup("readBy")
         ];
 
         let additionalQuery: Record<string, any> = {};
@@ -548,7 +548,7 @@ const getUniqueFieldValues = async (_: Request, res: Response): Promise<void> =>
                 groupTargetField = `$${lookupAsField}`;
                 sortTargetField = refInfo.modelName === 'Autor' ? '_id.lastName' : '_id.firstName';
 
-                fieldPipeline.push({
+                fieldPipeline.push(refInfo.modelName === "User" ? publicUserLookup(fieldName, lookupAsField) : {
                     $lookup: {
                         from: refInfo.collectionName,
                         localField: fieldName,

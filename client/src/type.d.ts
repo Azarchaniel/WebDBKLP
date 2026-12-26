@@ -61,7 +61,6 @@ export interface IAutor extends IBaseType {
 export interface IUser extends IBaseType {
     firstName?: string;
     lastName: string;
-    hashedPassword?: string;
     role?: 'user' | 'guest';
 }
 
