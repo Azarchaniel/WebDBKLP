@@ -1,3 +1,4 @@
+import { saveSessionProfile } from "./sessionProfile";
 import { login, loginGuest, logout as apiLogout } from "../API";
 import { clearCache } from "./indexDb";
 
@@ -39,12 +40,10 @@ export const loginUser = async (loginForm: {
         const res = await login(loginForm);
 
         if (res.status === 200) {
-            // @ts-ignore
             const { user, tokenExpiresAt } = res.data;
 
             localStorage.setItem('tokenExpiresAt', tokenExpiresAt.toString());
-            localStorage.setItem('user', JSON.stringify(user));
-            return user;
+            return saveSessionProfile(user);
         } else {
             throw new Error('Unexpected response');
         }
@@ -58,11 +57,9 @@ export const loginGuestUser = async () => {
         const res = await loginGuest();
 
         if (res.status === 200) {
-            // @ts-ignore
             const { user, tokenExpiresAt } = res.data;
             localStorage.setItem('tokenExpiresAt', tokenExpiresAt.toString());
-            localStorage.setItem('user', JSON.stringify(user));
-            return user;
+            return saveSessionProfile(user);
         } else {
             throw new Error('Unexpected response');
         }

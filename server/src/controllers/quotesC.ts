@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { IPopulateOptions, IQuote, IBook } from "../types";
 import Quote from "../models/quote"
-import { optionFetchAllExceptDeleted } from "../utils/constants";
+import { optionFetchAllExceptDeleted, publicUserSelect } from "../utils/constants";
 import { buildSearchQuery } from "../utils/queryUtils";
 import { sanitizeQuoteHtml } from "../utils/html";
 
@@ -12,7 +12,7 @@ const populateOptions: IPopulateOptions[] = [
         select: 'title autor published',
         populate: { path: 'autor', model: 'Autor' }
     },
-    { path: 'owner', model: 'User', select: 'firstName lastName email role' }
+    { path: 'owner', model: 'User', select: publicUserSelect }
 ];
 
 const getAllQuotes = async (req: Request, res: Response): Promise<void> => {

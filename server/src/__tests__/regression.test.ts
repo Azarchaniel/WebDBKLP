@@ -7,7 +7,7 @@ import bcrypt from "bcrypt";
 
 import User from "../models/user";
 import { getAllUsers, getUser, loginGuest, loginUser, logoutUser, refreshToken } from "../controllers/usersC";
-import { normalizeBook } from "../controllers/booksC";
+import { getAllBooks, normalizeBook } from "../controllers/booksC";
 import { blockGuest, userVerification } from "../middleware";
 import { buildFilterQuery, buildPaginationPipeline, buildSearchQuery, fetchDataWithPagination, parseSorting } from "../utils/queryUtils";
 import { sanitizeQuoteHtml } from "../utils/html";
@@ -429,6 +429,7 @@ test("login persists refresh token and issues access and refresh cookies", async
             _id: userId,
             email: "user@example.test",
             hashedPassword: "stored-hash",
+            firstName: "Ada", lastName: "Smith", refreshTokens: ["existing-token"], extraPrivateField: true,
             role: "user"
         };
     };
@@ -449,6 +450,9 @@ test("login persists refresh token and issues access and refresh cookies", async
 
     assert.equal(res.statusCodeValue, 200);
     assert.equal(typeof (res.body as { tokenExpiresAt: number }).tokenExpiresAt, "number");
+    assert.deepEqual((res.body as { user: unknown }).user, {
+        _id: userId, firstName: "Ada", lastName: "Smith", role: "user"
+    });
     assert.equal(updateArguments[0]._id.toString(), userId.toString());
     assert.equal(typeof updateArguments[1].$push.refreshTokens, "string");
 
@@ -669,4 +673,63 @@ test("user directory responses exclude hashed passwords and refresh tokens", asy
         lastName: "Lovelace",
         role: "user"
     });
+});
+
+test("public book lists project only display fields inside both user joins", async (t) => {
+    let stages: any[] = [];
+    t.mock.method(Book, "findOne", () => ({
+        sort() { return this; },
+        select() { return this; },
+        lean: async () => null
+    }));
+    t.mock.method(Book, "aggregate", (pipeline: any[]) => {
+        stages = pipeline;
+        return { collation: async () => [] };
+    });
+    const res = createResponse();
+    await getAllBooks({ query: {} } as Request, res);
+    assert.equal(res.statusCodeValue, 200);
+    const joins = stages.filter(s => s.$lookup?.from === "users").map(s => s.$lookup);
+    assert.deepEqual(joins, ["owner", "readBy"].map(field => ({
+        from: "users", localField: field, foreignField: "_id", as: field,
+        pipeline: [{ $project: { _id: 1, firstName: 1, lastName: 1 } }]
+    })));
+});
+
+test("book details restrict both populated user references to public fields", async () => {
+    const { populateOptionsBook } = await import("../utils/constants");
+    const users = populateOptionsBook.filter(p => p.model === "User");
+    assert.deepEqual(users.map(p => p.path), ["owner", "readBy"]);
+    for (const user of users) assert.equal(user.select, "_id firstName lastName");
+});
+
+test("default user queries exclude both credential fields", async (t) => {
+    let projection: any;
+    t.mock.method(User.collection, "findOne", async (_filter: unknown, options: any) => {
+        projection = options.projection;
+        return null;
+    });
+    await User.findOne({});
+    assert.equal(projection.hashedPassword, 0);
+    assert.equal(projection.refreshTokens, 0);
+    await User.findOne({}, "+hashedPassword");
+    assert.equal(projection.hashedPassword, undefined);
+    assert.equal(projection.refreshTokens, 0);
+});
+
+test("quote detail and related quotes expose only public owner fields", async (t) => {
+    const { default: Quote } = await import("../models/quote");
+    const { getQuote } = await import("../controllers/quotesC");
+    const selections: string[] = [];
+    const query = () => ({
+        populate(options: any[]) {
+            selections.push(options.find(p => p.path === "owner").select);
+            return this;
+        },
+        exec: async () => []
+    });
+    t.mock.method(Quote, "findById", query);
+    t.mock.method(Quote, "find", query);
+    await getQuote({ params: { id: "1" } } as unknown as Request, createResponse());
+    assert.deepEqual(selections, ["_id firstName lastName", "_id firstName lastName"]);
 });

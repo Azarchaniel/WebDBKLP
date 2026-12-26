@@ -120,3 +120,27 @@ test("book table filter mapping follows visible column names", async () => {
     assert.equal(mapBookColumnsToFilterTypes("exLibris"), "checkbox");
     assert.equal(mapBookColumnsToFilterTypes("unknownColumn"), "");
 });
+test("legacy login profiles lose private fields in storage and application state", async (t) => {
+    const { saveSessionProfile } = await import("../utils/sessionProfile");
+    const profile = { _id: "1", firstName: "Ada", lastName: "Smith", role: "user" as const };
+    const legacy = { ...profile, email: "private@example.test", hashedPassword: "hash", refreshTokens: ["token"] };
+    const write = t.mock.method(localStorage, "setItem");
+    assert.deepEqual(saveSessionProfile(legacy), profile);
+    assert.deepEqual(write.mock.calls[0].arguments, ["user", JSON.stringify(profile)]);
+});
+
+test("upgrading the offline cache discards old book and quote profiles and sync metadata", async (t) => {
+    const idb = require("idb");
+    const cleared: string[] = [];
+    const db = { objectStoreNames: { contains: () => true } };
+    t.mock.method(idb, "openDB", async (_name: string, version: number, options: any) => {
+        assert.ok(version > 2);
+        options.upgrade(db, 2, version, {
+            objectStore: (name: string) => ({ clear: () => cleared.push(name) })
+        });
+        return db;
+    });
+    const { getDB } = await import("../utils/indexDb");
+    await getDB();
+    assert.deepEqual(cleared.sort(), ["books", "metadata", "quotes"]);
+});

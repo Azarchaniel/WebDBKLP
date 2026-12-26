@@ -42,7 +42,7 @@ const loginUser = async (req: Request, res: Response): Promise<Response> => {
         return res.status(500).json({ message: 'An internal server issue occurred, try again later' });
     }
 
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email }, "+hashedPassword");
 
     if (!user) {
         console.error("User not found", email);
@@ -85,7 +85,11 @@ const loginUser = async (req: Request, res: Response): Promise<Response> => {
         maxAge: 7 * 24 * 60 * 60 * 1000,
     });
 
-    return res.status(200).json({ user, tokenExpiresAt });
+    const { _id, firstName, lastName, role } = user;
+    return res.status(200).json({
+        user: { _id, firstName: firstName ?? "", lastName: lastName ?? "", role: role ?? "user" },
+        tokenExpiresAt
+    });
 }
 
 const handleRefreshToken = async (req: Request, res: Response): Promise<Response> => {
